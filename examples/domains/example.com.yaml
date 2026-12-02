@@ -12,13 +12,23 @@
 #   - "glob:*.example.com"      glob on the name (case-insensitive; * ? [..])
 #   - { glob: "*.tools", label: "Tools" }   map form; `label` renames a single match
 #
-# Texts (title, subtitle, group names, footer text) take a plain string, shown
+# Texts (title, subtitle, group names, part_of and footer text) take a plain string, shown
 # in both languages, or { pt: "...", en: "..." } for the PT/EN switch.
 #
 # Files are hot-reloaded (~60s), so edits take effect without a restart.
 
 title: SLA · example.com
 subtitle: our public services
+
+# Accent of the page: bolha (yellow, the default) or gcn (red). Each domain
+# file picks its own; visitors can still switch at the top of the page, unless
+# theme_switch is false.
+theme: bolha
+theme_switch: true
+
+# Optional "part of …" link, right after the version and source code in the
+# footer. Text and optional url, like a footer item.
+part_of: { text: { pt: "parte da example.com", en: "part of example.com" }, url: "https://example.com" }
 
 # How to label each row:
 #   name (default) — the monitor's name in Uptime Kuma
@@ -39,8 +49,8 @@ groups:
 
 # A flat list (no groups) is also valid — put `include:` at the top level instead.
 
-# Optional custom footer. Each item is text with an optional url. When omitted,
-# a small default footer ("powered by kuma-sla") is shown instead.
+# Optional footer items, shown after kuma-sla <version> · source code · part_of.
+# Each item is text with an optional url. When omitted, only "MIT" is shown.
 footer:
   - { text: "Made by Example Org" }
   - { text: "example.com", url: "https://example.com" }

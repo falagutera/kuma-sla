@@ -108,12 +108,31 @@ func TestContentSecurityPolicy(t *testing.T) {
 func TestPageHasHeadForTheEdgeBar(t *testing.T) {
 	tmpl := template.Must(template.New("page").Funcs(tmplFuncs).Parse(pageHTML))
 	var b strings.Builder
-	if err := tmpl.Execute(&b, buildView("example.org", snapshot{}, nil)); err != nil {
+	if err := tmpl.Execute(&b, buildView("example.org", snapshot{}, nil, "")); err != nil {
 		t.Fatal(err)
 	}
 	for _, tag := range []string{"<head>", "</head>", "<body>", "</body>"} {
 		if !strings.Contains(b.String(), tag) {
 			t.Errorf("page has no %s", tag)
 		}
+	}
+}
+
+// The look is served from the binary; directories are not listed.
+func TestAssets(t *testing.T) {
+	s := newTestServer(t)
+	for path, want := range map[string]int{
+		"/assets/style.css": 200, "/assets/kuma-sla.css": 200, "/assets/fonts/ubuntu-latin-400-normal.woff2": 200,
+		"/assets/": 404, "/assets/fonts/": 404, "/assets/nope.css": 404,
+	} {
+		rec := httptest.NewRecorder()
+		s.handler().ServeHTTP(rec, httptest.NewRequest("GET", "http://sla.example.org"+path, nil))
+		if rec.Code != want {
+			t.Errorf("%s: %d, want %d", path, rec.Code, want)
+		}
+	}
+	page, _ := get(t, s, "/release-notes")
+	if !strings.Contains(page, "url('/assets/fonts/") || strings.Contains(page, "url('fonts/") {
+		t.Error("release notes: font URLs not absolute")
 	}
 }

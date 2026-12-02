@@ -1,7 +1,7 @@
 // kuma-sla — a per-service SLA dashboard built from Uptime Kuma's database.
 //
 // It reads kuma.db (SQLite) read-only and computes uptime per window
-// (today / 7d / 30d / 90d / 6m / 1y) for each active monitor:
+// (today / 7d / 30d / 90d / 180d / 365d) for each active monitor:
 //   - long windows: the aggregated stat_daily table (up/down per day)
 //   - "today": the heartbeat table (freshest, intraday)
 //
@@ -18,10 +18,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"embed"
 	"encoding/base64"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"log"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	neturl "net/url"
@@ -40,7 +43,8 @@ import (
 	"kuma-sla/internal/relnotes"
 )
 
-// Windows shown, in table order. "today" is handled separately (heartbeat).
+// Windows, in tab order; the first one is what the page opens on. "today" is
+// handled separately (heartbeat).
 var windows = []struct {
 	Key  string
 	Days int
@@ -48,9 +52,21 @@ var windows = []struct {
 	{"7d", 7},
 	{"30d", 30},
 	{"90d", 90},
-	{"6m", 180},
-	{"1y", 365},
+	{"180d", 180},
+	{"365d", 365},
 }
+
+// assetFS holds the synced look (assets/style.css and fonts, from open/gcn/ui)
+// and kuma-sla's own rules (assets/kuma-sla.css), served under /assets/.
+//
+//go:embed assets
+var assetFS embed.FS
+
+// Themes: bolha (yellow accent) and gcn (red accent), as in open/gcn/ui.
+const (
+	themeBolha = "bolha"
+	themeGCN   = "gcn"
+)
 
 // coverageSlackDays is how many days short of a window a monitor's history may
 // be and still have that window reported.
@@ -78,8 +94,11 @@ type snapshot struct {
 type domainConfig struct {
 	Title    text    `yaml:"title"`
 	Subtitle text    `yaml:"subtitle"`
-	LabelBy  string  `yaml:"label_by"` // "name" (default) or "host" (url host / hostname[:port])
-	Include  []incl  `yaml:"include"`  // implicit single group (no heading)
+	LabelBy  string  `yaml:"label_by"`     // "name" (default) or "host" (url host / hostname[:port])
+	Theme    string  `yaml:"theme"`        // "bolha" (default) or "gcn"
+	PartOf   *link   `yaml:"part_of"`      // optional "part of …" link at the start of the footer
+	Switch   *bool   `yaml:"theme_switch"` // show the bolha/gcn switch (default true)
+	Include  []incl  `yaml:"include"`      // implicit single group (no heading)
 	Groups   []group `yaml:"groups"`
 	Footer   []link  `yaml:"footer"` // footer items; empty = default footer
 }
@@ -134,10 +153,9 @@ func (t text) HTML() template.HTML {
 	return template.HTML(`<span class="i-pt">` + pt + `</span><span class="i-en">` + en + `</span>`)
 }
 
-// defaultFooter is used when a domain defines no `footer:` (keeps the template
-// neutral for anyone using the project outside its original deployment).
+// defaultFooter follows the fixed part of the footer (version, source code,
+// the optional part_of) when a domain defines no `footer:`.
 var defaultFooter = []link{
-	{Text: text{PT: "feito com kuma-sla", EN: "powered by kuma-sla"}, URL: "https://gitlab.gutocarvalho.net/open/gcn/kuma-sla"},
 	{Text: both("MIT")},
 }
 
@@ -231,14 +249,43 @@ func (s *server) handler() http.Handler {
 		}
 		fmt.Fprintln(w, "ok")
 	})
+	assets, err := fs.Sub(assetFS, "assets")
+	if err != nil {
+		log.Fatalf("assets: %v", err)
+	}
+	files := http.StripPrefix("/assets/", http.FileServerFS(assets))
+	mux.Handle("/assets/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r) // no directory listings
+			return
+		}
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		files.ServeHTTP(w, r)
+	}))
 	notes := relnotes.PageOptions{
 		App: "kuma-sla", Version: version, LangKey: "kuma-sla-lang",
 		Source: "https://gitlab.gutocarvalho.net/open/gcn/kuma-sla",
-		Style:  relnotes.StyleOf(pageHTML),
+		Style:  notesStyle(),
 	}
 	relnotes.Register(mux, notes, releases)
 	mux.HandleFunc("/", s.handleIndex)
 	return securityHeaders(contentSecurityPolicy(s.tmpl, notes), mux)
+}
+
+// notesStyle is the CSS of the release notes page: the same two stylesheets as
+// the main page, inlined (relnotes takes CSS, not a link), with the font URLs
+// made absolute since that page lives at /release-notes.
+func notesStyle() string {
+	var b strings.Builder
+	for _, f := range []string{"assets/style.css", "assets/kuma-sla.css"} {
+		css, err := assetFS.ReadFile(f)
+		if err != nil {
+			log.Fatalf("assets: %v", err)
+		}
+		b.Write(css)
+		b.WriteByte('\n')
+	}
+	return strings.ReplaceAll(b.String(), "url('fonts/", "url('/assets/fonts/")
 }
 
 var inlineRe = regexp.MustCompile(`(?s)<(script|style)>(.*?)</(?:script|style)>`)
@@ -250,7 +297,7 @@ var inlineRe = regexp.MustCompile(`(?s)<(script|style)>(.*?)</(?:script|style)>`
 // monitors; a style="" attribute or any other inline code is refused.
 func contentSecurityPolicy(tmpl *template.Template, notes relnotes.PageOptions) string {
 	var page strings.Builder
-	if err := tmpl.Execute(&page, buildView("example.org", snapshot{}, nil)); err != nil {
+	if err := tmpl.Execute(&page, buildView("example.org", snapshot{}, nil, "")); err != nil {
 		log.Fatalf("template: %v", err)
 	}
 	rec := httptest.NewRecorder()
@@ -303,6 +350,7 @@ type viewRow struct {
 	Label string
 	Today *float64
 	SLA   map[string]*float64
+	Cur   *float64 // the selected window
 }
 
 // Perfect reports whether the row is exactly 100% (no down beats at all) in
@@ -336,21 +384,30 @@ type view struct {
 	Title     text
 	Subtitle  text
 	Host      string
-	BrandHead string // first label of the host (e.g. "sla")
-	BrandTLD  string // the rest of the host (e.g. "bolha.io")
+	Theme     string // themeBolha or themeGCN (the domain's default)
+	PartOf    *link  // optional "part of …" footer link
+	NoSwitch  bool   // hide the theme switch
+	Window    string // the selected window key (windows[0] unless ?w= picks another)
+	Days      int    // its length in days
 	Count     int    // total services shown
+	Measured  int    // services with data in the selected window
+	Avg       *float64
+	High      int // >= 99.9% in the selected window
+	Low       int // < 99% in the selected window
 	Generated time.Time
 	Groups    []viewGroup
 	Footer    []link
 	Failed    bool
 }
 
-// brandParts splits the host at the first dot: "sla.bolha.io" -> ("sla","bolha.io").
-func brandParts(host string) (string, string) {
-	if i := strings.IndexByte(host, '.'); i >= 0 {
-		return host[:i], host[i+1:]
+// windowDays returns the length of a window key, or 0 when it is not one.
+func windowDays(key string) int {
+	for _, w := range windows {
+		if w.Key == key {
+			return w.Days
+		}
 	}
-	return host, ""
+	return 0
 }
 
 func (s *server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -368,28 +425,40 @@ func (s *server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	cfg := s.configs[host]
 	s.mu.RUnlock()
 
-	v := buildView(host, snap, cfg)
+	v := buildView(host, snap, cfg, r.URL.Query().Get("w"))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.tmpl.Execute(w, v); err != nil {
 		log.Printf("template: %v", err)
 	}
 }
 
-// buildView resolves the domain config against the snapshot. With no config it
-// lists every active monitor (fallback).
-func buildView(host string, snap snapshot, cfg *domainConfig) view {
-	v := view{Host: host, Generated: snap.Generated, Failed: snap.Failed, Footer: defaultFooter}
-	v.BrandHead, v.BrandTLD = brandParts(host)
+// buildView resolves the domain config against the snapshot for one window
+// (an unknown or empty key means the first window). With no config it lists
+// every active monitor (fallback).
+func buildView(host string, snap snapshot, cfg *domainConfig, win string) view {
+	v := view{Host: host, Generated: snap.Generated, Failed: snap.Failed, Footer: defaultFooter, Theme: themeBolha}
+	v.Window, v.Days = win, windowDays(win)
+	if v.Days == 0 {
+		v.Window, v.Days = windows[0].Key, windows[0].Days
+	}
 	if cfg == nil {
 		v.Title = both("SLA · " + host)
 		v.Subtitle = text{PT: "todos os monitores (sem configuração para este domínio)", EN: "all monitors (no config for this domain)"}
 		rows := make([]viewRow, 0, len(snap.Services))
 		for i := range snap.Services {
-			rows = append(rows, rowFrom(&snap.Services[i], "", ""))
+			rows = append(rows, rowFrom(&snap.Services[i], "", "", v.Window))
 		}
 		v.Groups = []viewGroup{{Rows: rows}}
 		v.Count = len(rows)
+		v.summarize()
 		return v
+	}
+	if t := strings.ToLower(strings.TrimSpace(cfg.Theme)); t == themeBolha || t == themeGCN {
+		v.Theme = t
+	}
+	v.NoSwitch = cfg.Switch != nil && !*cfg.Switch
+	if cfg.PartOf != nil && !cfg.PartOf.Text.IsZero() {
+		v.PartOf = cfg.PartOf
 	}
 	v.Title = cfg.Title
 	if v.Title.IsZero() {
@@ -418,7 +487,7 @@ func buildView(host string, snap snapshot, cfg *domainConfig) view {
 					continue
 				}
 				seen[svc.ID] = true
-				vg.Rows = append(vg.Rows, rowFrom(svc, label, cfg.LabelBy))
+				vg.Rows = append(vg.Rows, rowFrom(svc, label, cfg.LabelBy, v.Window))
 			}
 		}
 		if len(vg.Rows) > 0 || !g.Name.IsZero() {
@@ -426,12 +495,39 @@ func buildView(host string, snap snapshot, cfg *domainConfig) view {
 			v.Count += len(vg.Rows)
 		}
 	}
+	v.summarize()
 	return v
+}
+
+// summarize fills the numbers at the top of the page for the selected window:
+// the plain mean of the services that have data in it, and how many are at
+// or above 99.9% and under 99%.
+func (v *view) summarize() {
+	var sum float64
+	for _, g := range v.Groups {
+		for _, r := range g.Rows {
+			if r.Cur == nil {
+				continue
+			}
+			v.Measured++
+			sum += *r.Cur
+			switch {
+			case *r.Cur >= 99.9:
+				v.High++
+			case *r.Cur < 99:
+				v.Low++
+			}
+		}
+	}
+	if v.Measured > 0 {
+		avg := sum / float64(v.Measured)
+		v.Avg = &avg
+	}
 }
 
 // rowFrom builds a table row. An explicit YAML label always wins; otherwise the
 // label is the monitor's host (when labelBy == "host" and a target exists) or its name.
-func rowFrom(s *Service, explicit, labelBy string) viewRow {
+func rowFrom(s *Service, explicit, labelBy, win string) viewRow {
 	label := explicit
 	if label == "" {
 		if labelBy == "host" && s.Target != "" {
@@ -440,7 +536,7 @@ func rowFrom(s *Service, explicit, labelBy string) viewRow {
 			label = s.Name
 		}
 	}
-	return viewRow{Label: label, Today: s.Today, SLA: s.SLA}
+	return viewRow{Label: label, Today: s.Today, SLA: s.SLA, Cur: s.SLA[win]}
 }
 
 // resolve returns the services matching a selector (exact name / id:N / glob:pattern).
@@ -671,200 +767,63 @@ func env(k, def string) string {
 	return def
 }
 
+// band is the colour class of a percentage: 100% green, 99–<100 blue,
+// 95–<99 amber, <95 red, no data faint.
+func band(v *float64) string {
+	switch {
+	case v == nil:
+		return "v-none"
+	case *v >= 100:
+		return "v-ok"
+	case *v >= 99:
+		return "v-hi"
+	case *v >= 95:
+		return "v-warn"
+	default:
+		return "v-bad"
+	}
+}
+
+// pctHTML renders a percentage with three decimals in both languages
+// (decimal comma in Portuguese), or "—" when there is no data.
+func pctHTML(v *float64, decimals int) template.HTML {
+	if v == nil {
+		return "—"
+	}
+	en := strconv.FormatFloat(*v, 'f', decimals, 64) + "%"
+	pt := strings.Replace(en, ".", ",", 1)
+	return template.HTML(`<span class="i-pt">` + pt + `</span><span class="i-en">` + en + `</span>`)
+}
+
+// barClass is the width class of the bar: 99% (or less) empty, 100% full,
+// in steps of 5, rounded down so that only 100% draws a full bar.
+func barClass(v *float64) string {
+	if v == nil {
+		return "w0"
+	}
+	w := math.Floor((*v-99)*20+1e-9) * 5 // (v-99)*100, down to a multiple of 5
+	return "w" + strconv.Itoa(int(math.Max(0, math.Min(100, w))))
+}
+
 var tmplFuncs = template.FuncMap{
 	"windows": func() []string {
-		out := []string{"today"}
+		out := make([]string, 0, len(windows))
 		for _, w := range windows {
 			out = append(out, w.Key)
 		}
 		return out
 	},
-	"cell": func(row viewRow, key string) template.HTML {
-		var v *float64
-		if key == "today" {
-			v = row.Today
-		} else {
-			v = row.SLA[key]
-		}
-		if v == nil {
-			return template.HTML(`<td class="sla none">—</td>`)
-		}
-		// 100% green, 99–<100 purple, 95–<99 amber, <95 red
-		cls := "ok"
-		switch {
-		case *v < 95:
-			cls = "bad"
-		case *v < 99:
-			cls = "warn"
-		case *v < 100:
-			cls = "high"
-		}
-		if *v >= 99.9 {
-			cls += " hi"
-		}
-		return template.HTML(fmt.Sprintf(`<td class="sla %s">%.3f%%</td>`, cls, *v))
-	},
+	"days":    windowDays,
+	"first":   func(key string) bool { return key == windows[0].Key },
+	"band":    band,
+	"pct":     func(v *float64) template.HTML { return pctHTML(v, 3) },
+	"pct2":    func(v *float64) template.HTML { return pctHTML(v, 2) },
+	"bar":     barClass,
 	"version": func() string { return version },
-	"fmtTime": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04:05 MST") },
+	"fmtTime": func(t time.Time) string { return t.Local().Format("02/01/2006 15:04 MST") },
 }
 
-const pageHTML = `<!doctype html>
-<html lang="pt">
-<head>
-<meta charset="utf-8">
-<title data-pt="{{.Title.PT}}" data-en="{{.Title.EN}}">{{.Title.PT}}</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="{{.Title.EN}} — uptime per service (today/7d/30d/90d/6m/1y), via Uptime Kuma.">
-<meta name="color-scheme" content="dark light">
-<style>
-  :root{
-    --mono:ui-monospace,"SF Mono","Cascadia Code","JetBrains Mono",Menlo,Consolas,monospace;
-    --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-    /* dark-navy world, mint signal accent */
-    --ground:#0c111b;--panel:#111826;--panel-2:#0f1522;--surface:#141c2b;
-    --ink:#e6ecf5;--muted:#93a1b5;--faint:#66748a;--line:#20293a;--line-2:#1a2230;
-    --accent:#2fd8a6;--accent-ink:#5fe6bd;--accent-dim:#173a33;
-    --ok:#2fd8a6;--warn:#e3a13a;--bad:#ef5f5f;--high:#b794ff;
-    --shadow:0 1px 2px rgba(0,0,0,.35),0 12px 34px rgba(0,0,0,.4);
-  }
-  :root[data-theme="light"]{
-    --ground:#eef2f7;--panel:#fff;--panel-2:#f5f8fb;--surface:#fff;
-    --ink:#132033;--muted:#4f6076;--faint:#8091a5;--line:#dde5ef;--line-2:#e9eef5;
-    --accent:#0f9d78;--accent-ink:#0c7e60;--accent-dim:#d6f2e8;
-    --ok:#0f9d78;--warn:#b9791a;--bad:#d33c3c;--high:#7c4dff;
-    --shadow:0 1px 2px rgba(20,30,45,.05),0 10px 26px rgba(20,30,45,.07);
-  }
-  @media (prefers-color-scheme:light){:root:not([data-theme]){
-    --ground:#eef2f7;--panel:#fff;--panel-2:#f5f8fb;--surface:#fff;
-    --ink:#132033;--muted:#4f6076;--faint:#8091a5;--line:#dde5ef;--line-2:#e9eef5;
-    --accent:#0f9d78;--accent-ink:#0c7e60;--accent-dim:#d6f2e8;
-    --ok:#0f9d78;--warn:#b9791a;--bad:#d33c3c;--high:#7c4dff;
-    --shadow:0 1px 2px rgba(20,30,45,.05),0 10px 26px rgba(20,30,45,.07);
-  }}
-  *{box-sizing:border-box}
-  body{margin:0;background:var(--ground);color:var(--ink);font-family:var(--sans);line-height:1.6;-webkit-font-smoothing:antialiased}
-  .wrap{max-width:1200px;margin:0 auto;padding:clamp(20px,4vw,40px) clamp(16px,4vw,32px) 64px}
-  a{color:inherit}
-
-  .conn{display:flex;flex-wrap:wrap;align-items:center;gap:10px 26px;padding:12px 16px;
-    background:var(--panel-2);border:1px solid var(--line);border-radius:12px;font-family:var(--mono);font-size:12.5px;margin-bottom:clamp(26px,5vw,44px)}
-  .conn .k{color:var(--faint);letter-spacing:.12em;text-transform:uppercase;font-size:11px;margin-right:8px}
-  .conn .v{color:var(--ink);font-variant-numeric:tabular-nums}
-  .conn .live{margin-left:auto;display:inline-flex;align-items:center;gap:8px;color:var(--faint)}
-  .conn .live .dot{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
-
-  header{margin-bottom:clamp(22px,4vw,36px)}
-  .brand{font-family:var(--mono);font-weight:700;font-size:clamp(26px,5vw,40px);letter-spacing:-.02em;margin:0}
-  .brand .dot{color:var(--accent)}
-  .brand .tld{color:var(--faint);font-weight:600}
-  .lede{margin:12px 0 0;max-width:62ch;color:var(--muted);font-size:clamp(15px,2vw,16.5px)}
-
-  .cat{margin-top:clamp(24px,4vw,38px)}
-  .cat-head{display:flex;align-items:center;gap:12px;margin:0 0 14px}
-  .cat-head h2{font-family:var(--mono);font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:var(--muted);margin:0;font-weight:600}
-  .cat-head .rule{height:1px;background:var(--line);flex:1}
-
-  .panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);overflow-x:auto}
-  table{border-collapse:collapse;width:100%;min-width:640px}
-  thead th{font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);font-weight:600;text-align:right;padding:13px 16px;border-bottom:1px solid var(--line);white-space:nowrap}
-  thead th.svc{text-align:left}
-  tbody td{padding:11px 16px;text-align:right;border-bottom:1px solid var(--line-2);white-space:nowrap}
-  tbody tr:last-child td{border-bottom:none}
-  tbody tr:hover td{background:var(--panel-2)}
-  td.svc{text-align:left;font-family:var(--mono);font-size:13.5px;color:var(--ink)}
-  .sla{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted)}
-  .sla.ok{color:var(--ok)} .sla.warn{color:var(--warn)} .sla.bad{color:var(--bad)}
-  .sla.hi{font-weight:700}
-  .sla.high{color:var(--high)}
-  tr.perfect td.svc{color:var(--ok);box-shadow:inset 3px 0 0 var(--ok)}
-  tr.perfect td.svc::after{content:"★";display:inline-block;margin-left:10px;font-size:18px;line-height:1;vertical-align:-2px;text-shadow:0 0 10px color-mix(in srgb,var(--ok) 60%,transparent)}
-  .sla.none{color:var(--faint)}
-  .empty{color:var(--faint);font-family:var(--mono);font-size:13px;padding:16px}
-
-  .legend{display:flex;gap:16px;flex-wrap:wrap;color:var(--faint);font-family:var(--mono);font-size:12px;margin:16px 2px 0}
-  .legend .sw{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle}
-  .legend .sw.ok{background:var(--ok)} .legend .sw.high{background:var(--high)} .legend .sw.warn{background:var(--warn)} .legend .sw.bad{background:var(--bad)}
-  .err{background:color-mix(in srgb,var(--bad) 12%,transparent);border:1px solid var(--bad);color:var(--bad);padding:10px 14px;border-radius:12px;margin-bottom:16px;font-family:var(--mono);font-size:13px}
-
-  footer{margin-top:48px;padding-top:20px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:6px 18px;font-family:var(--mono);font-size:12.5px;color:var(--faint)}
-  footer a{color:var(--muted);text-decoration:none;border-bottom:1px dotted var(--line)}
-  footer a:hover{color:var(--accent-ink)}
-  :root:not([lang="en"]) .i-en{display:none}
-  :root[lang="en"] .i-pt{display:none}
-  .langsw{display:flex;justify-content:flex-end;gap:6px;margin-bottom:12px}
-  .langsw button{font-family:var(--mono);font-size:12px;color:var(--muted);background:transparent;
-    border:1px solid var(--line);border-radius:999px;padding:3px 11px;cursor:pointer}
-  .langsw button:hover{color:var(--accent-ink);border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
-  .langsw button[aria-current="true"]{color:var(--ground);background:var(--accent);border-color:var(--accent)}
-  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
-</style>
-</head>
-<body>
-
-<div class="wrap">
-  <div class="langsw" role="group" aria-label="Idioma / Language">
-    <button type="button" data-set="pt">PT</button>
-    <button type="button" data-set="en">EN</button>
-  </div>
-  <div class="conn" aria-label="summary">
-    <span><span class="k">SLA</span><span class="v">{{.Count}} <span class="i-pt">serviços</span><span class="i-en">services</span></span></span>
-    <span><span class="k"><span class="i-pt">fonte</span><span class="i-en">source</span></span><span class="v">Uptime Kuma</span></span>
-    <span><span class="k"><span class="i-pt">versão</span><span class="i-en">version</span></span><span class="v">{{version}}</span></span>
-    <span><span class="k"><span class="i-pt">atualizado</span><span class="i-en">updated</span></span><span class="v">{{fmtTime .Generated}}</span></span>
-    <span class="live"><span class="dot"></span><span class="i-pt">ao vivo</span><span class="i-en">live</span></span>
-  </div>
-
-  <header>
-    <h1 class="brand">{{.BrandHead}}{{if .BrandTLD}}<span class="dot">.</span><span class="tld">{{.BrandTLD}}</span>{{end}}</h1>
-    {{if not .Subtitle.IsZero}}<p class="lede">{{.Subtitle.HTML}}</p>{{end}}
-  </header>
-
-  {{if .Failed}}<div class="err" role="alert"><span class="i-pt">não foi possível ler os dados do Uptime Kuma agora; os números podem estar desatualizados.</span><span class="i-en">could not read the Uptime Kuma data right now; the numbers may be out of date.</span></div>{{end}}
-
-  {{range .Groups}}
-  <section class="cat">
-    {{if not .Name.IsZero}}<div class="cat-head"><h2>{{.Name.HTML}}</h2><span class="rule"></span></div>{{end}}
-    <div class="panel">
-    {{if .Rows}}<table>
-      <thead><tr><th class="svc"><span class="i-pt">Serviço</span><span class="i-en">Service</span></th>{{range windows}}<th>{{.}}</th>{{end}}</tr></thead>
-      <tbody>
-      {{range .Rows}}<tr{{if .Perfect}} class="perfect"{{end}}><td class="svc">{{.Label}}</td>{{$row := .}}{{range windows}}{{cell $row .}}{{end}}</tr>
-      {{end}}
-      </tbody>
-    </table>{{else}}<div class="empty"><span class="i-pt">nenhum monitor corresponde à seleção deste grupo</span><span class="i-en">no monitors matched this group's selection</span></div>{{end}}
-    </div>
-  </section>
-  {{end}}
-
-  <div class="legend">
-    <span><span class="sw ok"></span>100% <span class="i-pt">(★ em todas as janelas, ≥ 30 dias de histórico)</span><span class="i-en">(★ every window, ≥ 30 days of history)</span></span>
-    <span><span class="sw high"></span>99–100%</span>
-    <span><span class="sw warn"></span>95–99%</span>
-    <span><span class="sw bad"></span>&lt; 95%</span>
-    <span>— <span class="i-pt">sem dados (monitor mais novo que a janela)</span><span class="i-en">no data (monitor younger than the window)</span></span>
-  </div>
-
-  <footer>
-    {{range .Footer}}{{if .URL}}<a href="{{.URL}}">{{.Text.HTML}}</a>{{else}}<span>{{.Text.HTML}}</span>{{end}}{{end}}
-    <a href="/release-notes"><span class="i-pt">novidades</span><span class="i-en">release notes</span></a>
-    <a href="https://gitlab.gutocarvalho.net/images/kuma-sla/container_registry">kuma-sla {{version}}</a>
-  </footer>
-</div>
-<script>
-(function(){
-  var key="kuma-sla-lang", root=document.documentElement, b=document.querySelectorAll(".langsw button"), title=document.querySelector("title");
-  function set(l){
-    root.setAttribute("lang",l);
-    try{ localStorage.setItem(key,l); }catch(e){}
-    if(title) document.title=title.getAttribute("data-"+l)||document.title;
-    for(var i=0;i<b.length;i++) b[i].setAttribute("aria-current", b[i].getAttribute("data-set")===l?"true":"false");
-  }
-  var l=null; try{ l=localStorage.getItem(key); }catch(e){}
-  var q=/[?&]lang=(pt|en)/.exec(location.search); if(q) l=q[1];
-  if(!l) l=(navigator.language||"pt").toLowerCase().indexOf("pt")===0?"pt":"en";
-  set(l);
-  for(var i=0;i<b.length;i++) b[i].addEventListener("click",function(){ set(this.getAttribute("data-set")); });
-})();
-</script>
-</body>
-</html>`
+// pageHTML is the page template (templates/page.html).
+//
+//go:embed templates/page.html
+var pageHTML string

@@ -50,7 +50,11 @@ with the env above) are shortcuts for the same.
 | `main.go` `windows`, `coverageSlackDays`, `pct` | window set, history-coverage rule, `up / (up + down)` |
 | `main.go` `domainConfig`, `text`, `incl`, `loadConfigs` | per-domain YAML (`<host>.yaml`), bilingual texts, selectors |
 | `main.go` `buildView`, `resolve`, `rowFrom`, `viewRow.Perfect` | config → page: groups, `id:N` / `glob:` / exact name, labels, the ★ |
-| `main.go` `tmplFuncs`, `pageHTML` | colour bands in `cell`, the whole page (CSS and the PT/EN switch script inline) |
+| `main.go` `band`, `pctHTML`, `barClass`, `tmplFuncs` | colour bands, PT/EN numbers, the 99–100% bar width class |
+| `main.go` `windowDays`, `view.summarize` | the period tabs (`?w=`), the numbers at the top; theme and `part_of` come from the YAML only |
+| `templates/page.html` (embedded as `pageHTML`) | the page; inline only the two `<script>` blocks (language/theme), hashed by the CSP |
+| `assets/style.css`, `assets/fonts/`, `VISUAL.md` | the shared look, synced from `open/gcn/ui` with its `sync.sh`: never edit here |
+| `assets/kuma-sla.css` | kuma-sla's own rules (tokens only, no hex except the theme dots) |
 | `version.go`, `VERSION`, `CHANGELOG.md` | version string and the release notes (embedded) |
 | `internal/relnotes/` | copy of the shared relnotes library: never edit here, it is overwritten by its `sync.sh` |
 | `examples/domains/` | the documented config example; `domains/` is local deployment config, not tracked |
@@ -89,7 +93,8 @@ Tests: `sla_test.go` (`TestComputeFromKumaDB`: fixture Kuma DB in a temp dir), `
    render the cached snapshot. Do not query the database from a handler (except `/healthz`'s ping).
 8. **Config compatibility.** Existing YAML keeps working: selectors (`"name"`, `"id:N"`,
    `"glob:…"`, map form `select|name|id|glob` + `label`), `label_by: name|host`, top-level
-   `include` without groups, `footer`. Update `examples/domains/example.com.yaml` and the README
+   `include` without groups, `footer`, `theme`, `part_of`, `theme_switch`. No hostname is special in the
+   code: what a domain looks like is in its YAML. Update `examples/domains/example.com.yaml` and the README
    with any new key.
 
 ## The usual change (a new option or column)

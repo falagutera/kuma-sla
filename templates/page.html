@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="pt" data-family="{{.Theme}}" data-theme-default="{{.Theme}}"{{if .NoSwitch}} data-switch="off"{{end}}>
+<head>
+<meta charset="utf-8">
+<title data-pt="{{.Title.PT}}" data-en="{{.Title.EN}}">{{.Title.PT}}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#FBFAF7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14161B" media="(prefers-color-scheme: dark)">
+<meta name="description" content="{{.Title.EN}} — uptime per service over 7, 30, 90, 180 and 365 days, via Uptime Kuma.">
+<link rel="stylesheet" href="/assets/style.css?v={{version}}">
+<link rel="stylesheet" href="/assets/kuma-sla.css?v={{version}}">
+<script>
+(function(){
+  var r=document.documentElement, l=null, t=null;
+  try{ l=localStorage.getItem("kuma-sla-lang"); t=localStorage.getItem("kuma-sla-theme"); }catch(e){}
+  var q=/[?&]lang=(pt|en)/.exec(location.search); if(q){ l=q[1]; try{ localStorage.setItem("kuma-sla-lang",l); }catch(e){} }
+  if(!l) l=(navigator.language||"pt").toLowerCase().indexOf("pt")===0?"pt":"en";
+  r.setAttribute("lang",l);
+  if(!document.querySelector||r.getAttribute("data-switch")==="off") return;
+  q=/[?&]theme=(bolha|gcn)/.exec(location.search); if(q){ t=q[1]; try{ if(t===r.getAttribute("data-theme-default")) localStorage.removeItem("kuma-sla-theme"); else localStorage.setItem("kuma-sla-theme",t); }catch(e){} }
+  if(t==="bolha"||t==="gcn") r.setAttribute("data-family",t);
+})();
+</script>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <a class="brand" href="/" translate="no"><span class="bubble" aria-hidden="true"></span>sla</a>
+  <nav class="toplinks">
+    {{if not .NoSwitch}}<span class="fam" role="group" aria-label="tema / theme">
+      <a class="bolha" href="?theme=bolha" data-theme="bolha" aria-current="false" translate="no"><i aria-hidden="true"></i>bolha</a>
+      <a class="gcn" href="?theme=gcn" data-theme="gcn" aria-current="false" translate="no"><i aria-hidden="true"></i>gcn</a>
+    </span>{{end}}
+    <a class="toggle" href="/release-notes"><span class="i-pt">novidades</span><span class="i-en">release notes</span></a>
+    <span class="langsel" role="group" aria-label="Idioma / Language"><a href="?lang=pt" hreflang="pt" data-set="pt">PT</a>·<a href="?lang=en" hreflang="en" data-set="en">EN</a></span>
+  </nav>
+</header>
+
+<main>
+  <section class="hero">
+    <p class="kicker">{{.Title.HTML}}</p>
+    <h1><span class="i-pt">Disponibilidade dos <em>serviços</em></span><span class="i-en">Service <em>availability</em></span></h1>
+    {{if not .Subtitle.IsZero}}<p class="lede">{{.Subtitle.HTML}}</p>{{end}}
+    <span class="stamp"><i></i><span class="i-pt">atualizado {{fmtTime .Generated}} · fonte Uptime Kuma</span><span class="i-en">updated {{fmtTime .Generated}} · source Uptime Kuma</span></span>
+    {{if .Failed}}<div class="err" role="alert"><span class="i-pt">não foi possível ler os dados do Uptime Kuma agora; os números podem estar desatualizados.</span><span class="i-en">could not read the Uptime Kuma data right now; the numbers may be out of date.</span></div>{{end}}
+  </section>
+
+  <nav class="wins" aria-label="período / period">
+    {{$win := .Window}}{{range windows}}<a href="{{if first .}}/{{else}}?w={{.}}{{end}}"{{if eq . $win}} aria-current="page"{{end}}>{{days .}} <span class="i-pt">dias</span><span class="i-en">days</span></a>
+    {{end}}
+  </nav>
+
+  <div class="tiles">
+    <div class="tile"><div class="lab"><span class="i-pt">serviços</span><span class="i-en">services</span></div><div class="val">{{.Count}}</div></div>
+    <div class="tile hl"><div class="lab"><span class="i-pt">média · {{.Days}} dias</span><span class="i-en">average · {{.Days}} days</span></div><div class="val">{{pct2 .Avg}}</div></div>
+    <div class="tile"><div class="lab"><span class="i-pt">≥ 99,9% · {{.Days}} dias</span><span class="i-en">≥ 99.9% · {{.Days}} days</span></div><div class="val">{{.High}}</div></div>
+    <div class="tile"><div class="lab"><span class="i-pt">abaixo de 99% · {{.Days}} dias</span><span class="i-en">under 99% · {{.Days}} days</span></div><div class="val">{{.Low}}</div></div>
+  </div>
+
+  {{$days := .Days}}{{range .Groups}}
+  {{if not .Name.IsZero}}<div class="cat"><h2>{{.Name.HTML}}</h2><div class="rule"></div></div>{{else}}<div class="cat"><div class="rule"></div></div>{{end}}
+  <div class="card"><div class="scroll">
+  {{if .Rows}}<table>
+    <thead><tr><th><span class="i-pt">Serviço</span><span class="i-en">Service</span></th><th class="num"><span class="i-pt">hoje</span><span class="i-en">today</span></th><th class="num focus">{{$days}} <span class="i-pt">dias</span><span class="i-en">days</span></th></tr></thead>
+    <tbody>
+    {{range .Rows}}<tr><td class="svc" translate="no">{{.Label}}{{if .Perfect}}<span class="star" role="img" aria-label="★ 100%">★</span>{{end}}</td><td class="num today">{{pct .Today}}</td><td class="num focus"><div class="meter {{band .Cur}}">{{if .Cur}}<div class="bar"><span class="{{bar .Cur}}"></span></div>{{end}}<b>{{pct .Cur}}</b></div></td></tr>
+    {{end}}
+    </tbody>
+  </table>{{else}}<div class="empty"><span class="i-pt">nenhum monitor corresponde à seleção deste grupo</span><span class="i-en">no monitors matched this group's selection</span></div>{{end}}
+  </div></div>
+  {{end}}
+
+  <div class="cat"><h2><span class="i-pt">Legenda</span><span class="i-en">Legend</span></h2><div class="rule"></div></div>
+  <div class="card"><ul class="key">
+    <li><span class="sw v-ok"><i></i>100%</span><span><span class="i-pt">sem nenhuma falha no período</span><span class="i-en">no failure at all in the period</span></span></li>
+    <li><span class="sw v-hi"><i></i>99–100%</span><span><span class="i-pt">dentro do esperado</span><span class="i-en">as expected</span></span></li>
+    <li><span class="sw v-warn"><i></i>95–99%</span><span><span class="i-pt">houve quedas que merecem atenção</span><span class="i-en">outages worth a look</span></span></li>
+    <li><span class="sw v-bad"><i></i>&lt; 95%</span><span><span class="i-pt">indisponibilidade relevante</span><span class="i-en">significant downtime</span></span></li>
+    <li><span class="sw sym">★</span><span><span class="i-pt">100% hoje e em todos os períodos, com pelo menos 30 dias de histórico</span><span class="i-en">100% today and in every period, with at least 30 days of history</span></span></li>
+    <li><span class="sw sym">—</span><span><span class="i-pt">sem dados: o monitor é mais novo que o período</span><span class="i-en">no data: the monitor is younger than the period</span></span></li>
+    <li><span class="sw sym">▬</span><span><span class="i-pt">a barra vai de 99% (vazia) a 100% (cheia)</span><span class="i-en">the bar runs from 99% (empty) to 100% (full)</span></span></li>
+    <li><span class="sw sym"><span class="i-pt">hoje</span><span class="i-en">today</span></span><span><span class="i-pt">desde 00:00 UTC; manutenção e checagens pendentes não contam</span><span class="i-en">since 00:00 UTC; maintenance and pending checks are not counted</span></span></li>
+  </ul></div>
+</main>
+
+<footer>
+  <a href="/release-notes">kuma-sla {{version}}</a><span class="sep">·</span><a href="https://gitlab.gutocarvalho.net/open/gcn/kuma-sla"><span class="i-pt">código-fonte</span><span class="i-en">source code</span></a>{{with .PartOf}}<span class="sep">·</span>{{if .URL}}<a href="{{.URL}}">{{.Text.HTML}}</a>{{else}}<span>{{.Text.HTML}}</span>{{end}}{{end}}{{range .Footer}}<span class="sep">·</span>{{if .URL}}<a href="{{.URL}}">{{.Text.HTML}}</a>{{else}}<span>{{.Text.HTML}}</span>{{end}}{{end}}
+</footer>
+
+</div>
+<script>
+(function(){
+  var r=document.documentElement, title=document.querySelector("title");
+  var lb=document.querySelectorAll(".langsel a"), tb=document.querySelectorAll(".fam a");
+  function lang(l){
+    r.setAttribute("lang",l);
+    try{ localStorage.setItem("kuma-sla-lang",l); }catch(e){}
+    if(title) document.title=title.getAttribute("data-"+l)||document.title;
+    for(var i=0;i<lb.length;i++) lb[i].setAttribute("aria-current", lb[i].getAttribute("data-set")===l?"true":"false");
+  }
+  function theme(t,save){
+    r.setAttribute("data-family",t);
+    if(save){ try{
+      if(t===r.getAttribute("data-theme-default")) localStorage.removeItem("kuma-sla-theme"); else localStorage.setItem("kuma-sla-theme",t);
+    }catch(e){} }
+    for(var i=0;i<tb.length;i++) tb[i].setAttribute("aria-current", tb[i].getAttribute("data-theme")===t?"true":"false");
+  }
+  lang(r.getAttribute("lang")||"pt");
+  theme(r.getAttribute("data-family"),false);
+  for(var i=0;i<lb.length;i++) lb[i].addEventListener("click",function(e){ e.preventDefault(); lang(this.getAttribute("data-set")); });
+  for(var j=0;j<tb.length;j++) tb[j].addEventListener("click",function(e){ e.preventDefault(); theme(this.getAttribute("data-theme"),true); });
+})();
+</script>
+</body>
+</html>

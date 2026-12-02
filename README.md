@@ -4,12 +4,15 @@ A small, self-hosted **SLA dashboard for [Uptime Kuma](https://github.com/louisl
 It answers the one question a status page makes you squint for: *what's my uptime per service, per window?*
 
 ```
-Service                 today     7d       30d      90d      6m       1y
-mastodon | example.com  100.000%  99.786%  99.567%  99.073%  99.537%  99.748%
+[ 7 days ]  30 days   90 days   180 days   365 days
+
+Service                 today      7 days
+mastodon | example.com  100.000%   ████████░░  99.786%
 ```
 
-It reads Uptime Kuma's database **read-only** (never writes), computes uptime over
-`today / 7d / 30d / 90d / 6m / 1y`, and serves a single, theme-aware HTML page.
+It reads Uptime Kuma's database **read-only** (never writes), computes uptime for
+today and over 7, 30, 90, 180 and 365 days, and serves a single HTML page (light and
+dark, from the system) that opens on the last 7 days, with tabs for the other periods.
 Which monitors show up on which hostname is driven by a **YAML file per domain**, so
 one instance can serve any number of status domains.
 
@@ -44,7 +47,7 @@ table across long windows. `kuma-sla` reuses the data Kuma already keeps — the
 
 ## How it works
 
-- **Long windows** (`7d…1y`) come from Kuma's `stat_daily` table: `uptime% = up / (up + down)`.
+- **Long windows** (`7d`, `30d`, `90d`, `180d`, `365d`) come from Kuma's `stat_daily` table: `uptime% = up / (up + down)`.
 - **today** comes from the `heartbeat` table (freshest, intraday). Maintenance and
   pending beats are excluded from the denominator.
 - Everything is recomputed on a timer (~60s) and cached; each HTTP request just renders.
@@ -80,7 +83,7 @@ kuma-sla is a public page with no login that reads another app's database, so wh
 
 **In plain words.**
 
-1. At start, and then every 60 seconds, kuma-sla reads the domain configs (`<hostname>.yaml` in `CONFIG_DIR`) and runs three read-only queries on Kuma's SQLite file: the active monitors, their `stat_daily` counts (for 7d to 1y) and today's `heartbeat` rows.
+1. At start, and then every 60 seconds, kuma-sla reads the domain configs (`<hostname>.yaml` in `CONFIG_DIR`) and runs three read-only queries on Kuma's SQLite file: the active monitors, their `stat_daily` counts (for 7 to 365 days) and today's `heartbeat` rows.
 2. It computes `up / (up + down)` per monitor and window and keeps the result in memory. If a refresh fails, the last good numbers stay, the error goes to the log and the page shows a notice.
 3. A request is matched by its `Host` header to a domain config, which picks and groups the monitors; a `Host` with no config lists every active monitor. The page is rendered from memory: a request never queries the database (only `/healthz` pings it).
 
@@ -152,6 +155,9 @@ matches no file falls back to listing every active monitor.
 ```yaml
 title: SLA · example.com
 subtitle: { pt: "nossos serviços públicos", en: "our public services" }
+theme: bolha   # optional: bolha (yellow, default) or gcn (red)
+part_of: { text: { pt: "parte da example.com", en: "part of example.com" }, url: "https://example.com" }   # optional
+theme_switch: true   # optional: false hides the bolha/gcn switch at the top
 groups:
   - name: { pt: Sites, en: Websites }
     include:
@@ -169,8 +175,24 @@ host/URL (URL host, or `hostname:port`) instead of its Kuma name; the default is
 
 The page is bilingual (Portuguese and English, switch at the top; the choice is
 remembered in the browser, `?lang=en` forces it). Every text in a domain file
-(`title`, `subtitle`, group `name`, footer `text`) takes either a plain string,
+(`title`, `subtitle`, group `name`, `part_of` and footer `text`) takes either a plain string,
 shown in both languages, or `{ pt: ..., en: ... }`.
+
+**Periods.** The page opens on the last 7 days; tabs at the top switch to 30, 90,
+180 or 365 days (`?w=30d`, `?w=90d`, `?w=180d`, `?w=365d`). The table shows today
+and the chosen period, with a bar from 99% (empty) to 100% (full), and the numbers
+above it (average, how many at 99.9% or more, how many under 99%) follow the period.
+
+**Themes.** The look is the shared one of [`open/gcn/ui`](https://gitlab.gutocarvalho.net/open/gcn/ui)
+(Ubuntu font, served by kuma-sla itself) in two accents: `bolha` (yellow) and `gcn`
+(red). `theme:` in a domain file sets the one that hostname opens on (`bolha` when
+omitted), so each domain picks its own. Visitors can switch at the top
+(remembered in the browser, `?theme=gcn` forces it) unless the file sets
+`theme_switch: false`.
+
+**Footer.** It always starts with `kuma-sla <version>` (linking to the release notes)
+and the source code; then the domain's `part_of:` link, if any (text and optional
+url, like a footer item), and then its `footer:` items.
 
 See [`examples/domains/example.com.yaml`](examples/domains/example.com.yaml).
 
@@ -231,7 +253,7 @@ into the container) and they're hot-reloaded within ~60s.
 
 ## Versions
 
-Versions look like `X.Y.Z-BUILD`. `X.Y.Z` is in the `VERSION` file and follows SemVer, and `BUILD` is the GitLab pipeline number. A local build shows `X.Y.Z-dev`. The page footer shows the version and links to the [container registry](https://gitlab.gutocarvalho.net/images/kuma-sla/container_registry).
+Versions look like `X.Y.Z-BUILD`. `X.Y.Z` is in the `VERSION` file and follows SemVer, and `BUILD` is the GitLab pipeline number. A local build shows `X.Y.Z-dev`. The page footer shows the version and links to the release notes.
 
 | Image tag | Moves? |
 |---|---|

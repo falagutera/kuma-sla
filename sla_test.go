@@ -71,10 +71,10 @@ func TestComputeFromKumaDB(t *testing.T) {
 	if v := old.SLA["30d"]; v == nil || *v != 95 {
 		t.Errorf("old 30d = %v, want 95", v)
 	}
-	if young.SLA["7d"] == nil || young.SLA["30d"] != nil || young.SLA["1y"] != nil {
-		t.Errorf("young windows: 7d=%v 30d=%v 1y=%v (only windows its history covers)", young.SLA["7d"], young.SLA["30d"], young.SLA["1y"])
+	if young.SLA["7d"] == nil || young.SLA["30d"] != nil || young.SLA["365d"] != nil {
+		t.Errorf("young windows: 7d=%v 30d=%v 365d=%v (only windows its history covers)", young.SLA["7d"], young.SLA["30d"], young.SLA["365d"])
 	}
-	if rowFrom(young, "", "").Perfect() {
+	if rowFrom(young, "", "", "7d").Perfect() {
 		t.Error("a monitor without 30 days of history got the ★")
 	}
 }
