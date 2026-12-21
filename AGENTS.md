@@ -53,7 +53,7 @@ with the env above) are shortcuts for the same.
 | `main.go` `band`, `pctHTML`, `barClass`, `tmplFuncs` | colour bands, PT/EN numbers, the 99–100% bar width class |
 | `main.go` `windowDays`, `view.summarize` | the period tabs (`?w=`), the numbers at the top; theme and `part_of` come from the YAML only |
 | `templates/page.html` (embedded as `pageHTML`) | the page; inline only the two `<script>` blocks (language/theme), hashed by the CSP |
-| `assets/style.css`, `assets/fonts/`, `VISUAL.md` | the shared look, synced from `open/gcn/ui` with its `sync.sh`: never edit here |
+| `assets/style.css`, `assets/fonts/`, `VISUAL.md` | the shared look, synced from `open/base/ui` with its `sync.sh`: never edit here |
 | `assets/kuma-sla.css` | kuma-sla's own rules (tokens only, no hex except the theme dots) |
 | `version.go`, `VERSION`, `CHANGELOG.md` | version string and the release notes (embedded) |
 | `internal/relnotes/` | copy of the shared relnotes library: never edit here, it is overwritten by its `sync.sh` |

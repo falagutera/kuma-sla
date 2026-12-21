@@ -57,7 +57,7 @@ table across long windows. `kuma-sla` reuses the data Kuma already keeps — the
 
 kuma-sla is a public page with no login that reads another app's database, so what matters is that it never writes to that database and never shows more than the configured monitors. What is done today (2026-11-08):
 
-**Every pipeline.** GitLab CI ([`.gitlab-ci.yml`](.gitlab-ci.yml), plus the shared security stage from `open/gcn/ci-templates`, file `security.yml`) runs on every push. The test job runs on every pipeline; the security stage runs on every merge request and every push to `main`; the binary and the image are built only from `main`.
+**Every pipeline.** GitLab CI ([`.gitlab-ci.yml`](.gitlab-ci.yml), plus the shared security stage from `open/base/ci-templates`, file `security.yml`) runs on every push. The test job runs on every pipeline; the security stage runs on every merge request and every push to `main`; the binary and the image are built only from `main`.
 
 - Blocking (the pipeline fails and no image is published):
   - `go vet`, a `gofmt` check, and the full test suite (no services: the tests build their own SQLite files);
@@ -183,7 +183,7 @@ shown in both languages, or `{ pt: ..., en: ... }`.
 and the chosen period, with a bar from 99% (empty) to 100% (full), and the numbers
 above it (average, how many at 99.9% or more, how many under 99%) follow the period.
 
-**Themes.** The look is the shared one of [`open/gcn/ui`](https://gitlab.gutocarvalho.net/open/gcn/ui)
+**Themes.** The look is the shared one of [`open/base/ui`](https://gitlab.gutocarvalho.net/open/base/ui)
 (Ubuntu font, served by kuma-sla itself) in two accents: `bolha` (yellow) and `gcn`
 (red). `theme:` in a domain file sets the one that hostname opens on (`bolha` when
 omitted), so each domain picks its own. Visitors can switch at the top

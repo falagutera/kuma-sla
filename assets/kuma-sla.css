@@ -1,4 +1,4 @@
-/* kuma-sla's own rules, on top of the synced style.css (open/gcn/ui). Tokens only. */
+/* kuma-sla's own rules, on top of the synced style.css (open/base/ui). Tokens only. */
 :root:not([lang="en"]) .i-en{display:none}
 :root[lang="en"] .i-pt{display:none}
 h1{text-wrap:balance}
