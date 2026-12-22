@@ -6,6 +6,10 @@ include:
   - project: 'open/base/ci-templates'
     file: '/security.yml'
     ref: main
+  # go:race: the tests with -race and -shuffle=on, coverage and the JUnit report (ci-templates)
+  - project: 'open/base/ci-templates'
+    file: '/go-test.yml'
+    ref: main
 stages: [security, test, build]
 
 test:
